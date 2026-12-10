@@ -269,9 +269,9 @@ void drawMenu() {
 // ---------- Game logic ----------
 void setSize(uint8_t n) {
   N = n;
-  if (n == 5)       { cellPx = 34; txt = 2; GX = GY = 64; clueGap = 8; clueLineH = 20; }
-  else if (n == 10) { cellPx = 17; txt = 1; GX = GY = 64; clueGap = 4; clueLineH = 10; }
-  else              { cellPx = 11; txt = 1; GX = 74; GY = 75; clueGap = 3; clueLineH = 9; }
+  if (n == 5)       { cellPx = 34; txt = 2; GX = 60; GY = 64; clueGap = 8; clueLineH = 20; }
+  else if (n == 10) { cellPx = 17; txt = 1; GX = 60; GY = 64; clueGap = 4; clueLineH = 10; }
+  else              { cellPx = 11; txt = 1; GX = 66; GY = 75; clueGap = 2; clueLineH = 9; }
 }
 
 void startPuzzle(uint8_t i) {
