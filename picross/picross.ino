@@ -8,7 +8,7 @@
 // ---- Hardware (detected with diag/diag.ino) ----
 const int XP = 8, XM = A2, YP = A3, YM = 9;
 // Raw touch range mapped to screen edges (calibrated by corner taps).
-const int TS_LEFT = 168, TS_RT = 842, TS_TOP = 104, TS_BOT = 866;
+const int TS_LEFT = 98, TS_RT = 911, TS_TOP = 68, TS_BOT = 910;
 const int MINPRESSURE = 200, MAXPRESSURE = 1000;
 
 MCUFRIEND_kbv tft;
@@ -29,17 +29,23 @@ TouchScreen ts(XP, YP, XM, YM, 300);
 
 // ---- Layout ----
 const int W = 240;
-const int GX = 64, GY = 64;      // grid origin; clues live left/above
+uint8_t GX, GY;                   // grid origin; clues live left/above (per size)
 const int BTN_Y = 250, BTN_H = 56;
 const int MODE_X = 8, MODE_W = 140;
 const int MENU_X = 156, MENU_W = 76;
+const uint8_t MAX_TILES = 12;    // 3 rows of 4 on the menu
+const int RND_X = 7, RND_Y = 230, RND_W = 226, RND_H = 50;
 
 enum Cell : uint8_t { EMPTY, FILLED, MARKED };
 enum Screen : uint8_t { MENU, PLAY, WON };
 
-uint8_t grid[10][10];
-uint8_t N, cellPx, txt;          // size, cell pixels, clue text size
-uint8_t cur;                      // current puzzle index
+const uint8_t MAXN = 15;
+const uint8_t RANDOM_PUZZLE = 255;
+uint8_t grid[MAXN][MAXN];
+uint16_t solRows[MAXN];           // current solution, bit (N-1-c) of row r
+uint8_t N, cellPx, txt;           // size, cell pixels, clue text size
+uint8_t clueGap, clueLineH;       // clue spacing (tighter for 15x15)
+uint8_t cur;                      // puzzle index, or RANDOM_PUZZLE
 bool markMode = false;
 Screen screen = MENU;
 uint16_t rowDone, colDone;        // clue lines currently satisfied
@@ -55,10 +61,7 @@ void saveSolved(uint8_t i) { solvedMask |= (1u << i); EEPROM.put(1, solvedMask);
 
 // ---------- Puzzle access ----------
 uint8_t puzzleSize(uint8_t i) { return pgm_read_byte(&PUZZLES[i].size); }
-bool sol(uint8_t i, uint8_t r, uint8_t c) {
-  uint8_t n = puzzleSize(i);
-  return (pgm_read_word(&PUZZLES[i].rows[r]) >> (n - 1 - c)) & 1;
-}
+bool sol(uint8_t r, uint8_t c) { return (solRows[r] >> (N - 1 - c)) & 1; }
 
 // Run lengths of a line. src: 0 = solution, 1 = player's grid. Returns count.
 uint8_t lineRuns(bool isRow, uint8_t idx, bool player, uint8_t *out) {
@@ -67,7 +70,7 @@ uint8_t lineRuns(bool isRow, uint8_t idx, bool player, uint8_t *out) {
     bool on = false;
     if (j < N) {
       uint8_t r = isRow ? idx : j, c = isRow ? j : idx;
-      on = player ? grid[r][c] == FILLED : sol(cur, r, c);
+      on = player ? grid[r][c] == FILLED : sol(r, c);
     }
     if (on) run++;
     else if (run) { out[k++] = run; run = 0; }
@@ -76,7 +79,7 @@ uint8_t lineRuns(bool isRow, uint8_t idx, bool player, uint8_t *out) {
 }
 
 bool lineComplete(bool isRow, uint8_t idx) {
-  uint8_t a[5], b[5];
+  uint8_t a[8], b[8];
   uint8_t na = lineRuns(isRow, idx, false, a), nb = lineRuns(isRow, idx, true, b);
   if (na != nb) return false;
   for (uint8_t i = 0; i < na; i++) if (a[i] != b[i]) return false;
@@ -131,7 +134,7 @@ void drawCell(uint8_t r, uint8_t c) {
   int x = GX + c * cellPx + 1, y = GY + r * cellPx + 1, s = cellPx - 1;
   uint8_t v = grid[r][c];
   if (screen == WON) {
-    tft.fillRect(x, y, s, s, sol(cur, r, c) ? C_WIN : C_CELL);
+    tft.fillRect(x, y, s, s, sol(r, c) ? C_WIN : C_CELL);
     return;
   }
   tft.fillRect(x, y, s, s, v == FILLED ? C_FILL : C_CELL);
@@ -154,14 +157,14 @@ void drawGridLines() {
 uint8_t digits(uint8_t v) { return v >= 10 ? 2 : 1; }
 
 void drawRowClue(uint8_t r) {
-  uint8_t runs[5];
+  uint8_t runs[8];
   uint8_t k = lineRuns(true, r, false, runs);
   if (k == 0) runs[k++] = 0;
   int y = GY + r * cellPx;
   tft.fillRect(0, y + 1, GX - 1, cellPx - 1, C_BG);
   tft.setTextSize(txt);
   tft.setTextColor((rowDone >> r) & 1 ? C_DONE : C_TEXT);
-  int cw = 6 * txt, gap = 4 * txt, x = GX - 3;
+  int cw = 6 * txt, gap = clueGap, x = GX - 3;
   for (int i = k - 1; i >= 0; i--) {
     x -= digits(runs[i]) * cw;
     tft.setCursor(x, y + (cellPx - 8 * txt) / 2 + 1);
@@ -171,14 +174,14 @@ void drawRowClue(uint8_t r) {
 }
 
 void drawColClue(uint8_t c) {
-  uint8_t runs[5];
+  uint8_t runs[8];
   uint8_t k = lineRuns(false, c, false, runs);
   if (k == 0) runs[k++] = 0;
   int x = GX + c * cellPx;
   tft.fillRect(x + 1, 0, cellPx - 1, GY - 1, C_BG);
   tft.setTextSize(txt);
   tft.setTextColor((colDone >> c) & 1 ? C_DONE : C_TEXT);
-  int lineH = 10 * txt, y = GY - 2;
+  int lineH = clueLineH, y = GY - 2;
   for (int i = k - 1; i >= 0; i--) {
     y -= lineH;
     tft.setCursor(x + (cellPx - digits(runs[i]) * 6 * txt) / 2 + 1, y + txt);
@@ -217,8 +220,8 @@ void drawPlay() {
   tft.setTextSize(2);
   tft.setTextColor(C_DONE);
   tft.setCursor(6, 6);
-  tft.print('#');
-  tft.print(cur + 1);
+  if (cur == RANDOM_PUZZLE) tft.print('?');
+  else { tft.print('#'); tft.print(cur + 1); }
   drawGridLines();
   for (uint8_t r = 0; r < N; r++)
     for (uint8_t c = 0; c < N; c++) drawCell(r, c);
@@ -233,7 +236,7 @@ void drawMenu() {
   tft.setCursor((W - 7 * 18) / 2, 12);
   tft.print(F("PICROSS"));
   const int T = 52, G = 6, X0 = (W - 4 * T - 3 * G) / 2, Y0 = 50;
-  for (uint8_t i = 0; i < NUM_PUZZLES && i < 16; i++) {
+  for (uint8_t i = 0; i < NUM_PUZZLES && i < MAX_TILES; i++) {
     int x = X0 + (i % 4) * (T + G), y = Y0 + (i / 4) * (T + G);
     bool done = (solvedMask >> i) & 1;
     tft.fillRoundRect(x, y, T, T, 6, done ? C_CELL : C_BTN);
@@ -256,6 +259,7 @@ void drawMenu() {
       tft.print(sz);
     }
   }
+  button(RND_X, RND_Y, RND_W, RND_H, F("RANDOM 15x15"), C_FILL);
   tft.setTextColor(C_DONE);
   tft.setTextSize(1);
   tft.setCursor(66, 300);
@@ -263,11 +267,21 @@ void drawMenu() {
 }
 
 // ---------- Game logic ----------
+void setSize(uint8_t n) {
+  N = n;
+  if (n == 5)       { cellPx = 34; txt = 2; GX = GY = 64; clueGap = 8; clueLineH = 20; }
+  else if (n == 10) { cellPx = 17; txt = 1; GX = GY = 64; clueGap = 4; clueLineH = 10; }
+  else              { cellPx = 11; txt = 1; GX = 74; GY = 75; clueGap = 3; clueLineH = 9; }
+}
+
 void startPuzzle(uint8_t i) {
   cur = i;
-  N = puzzleSize(i);
-  cellPx = N == 10 ? 17 : 34;
-  txt = N == 10 ? 1 : 2;
+  setSize(puzzleSize(i));
+  for (uint8_t r = 0; r < N; r++) solRows[r] = pgm_read_word(&PUZZLES[i].rows[r]);
+  beginPlay();
+}
+
+void beginPlay() {
   memset(grid, EMPTY, sizeof(grid));
   rowDone = colDone = 0;
   for (uint8_t k = 0; k < N; k++) {           // empty lines are complete from the start
@@ -282,18 +296,19 @@ void startPuzzle(uint8_t i) {
 bool isSolved() {
   for (uint8_t r = 0; r < N; r++)
     for (uint8_t c = 0; c < N; c++)
-      if ((grid[r][c] == FILLED) != sol(cur, r, c)) return false;
+      if ((grid[r][c] == FILLED) != sol(r, c)) return false;
   return true;
 }
 
 void showWin() {
   screen = WON;
-  saveSolved(cur);
+  if (cur != RANDOM_PUZZLE) saveSolved(cur);
   for (uint8_t r = 0; r < N; r++)
     for (uint8_t c = 0; c < N; c++) drawCell(r, c);
   tft.fillRect(0, BTN_Y - 6, W, 320 - BTN_Y + 6, C_BG);
   char name[12];
-  strncpy_P(name, PUZZLES[cur].name, sizeof(name));
+  if (cur == RANDOM_PUZZLE) strcpy_P(name, PSTR("Random"));
+  else strncpy_P(name, PUZZLES[cur].name, sizeof(name));
   tft.setTextColor(C_FILL);
   tft.setTextSize(2);
   tft.setCursor((W - (strlen(name) + 1) * 12) / 2, BTN_Y);
@@ -313,6 +328,129 @@ void setCell(uint8_t r, uint8_t c, uint8_t v) {
   bool rd = lineComplete(true, r), cd = lineComplete(false, c);
   if (rd != ((rowDone >> r) & 1)) { rowDone ^= 1u << r; drawRowClue(r); }
   if (cd != ((colDone >> c) & 1)) { colDone ^= 1u << c; drawColClue(c); }
+}
+
+// ---------- Random puzzle generator ----------
+// Makes a random picture, then checks it with a line solver (the same logic a
+// player uses). Wherever the solver gets stuck, one undecided cell of the
+// picture is flipped and the check reruns, until the puzzle has exactly one
+// solution reachable without guessing. grid[][] is used as the solver's scratch.
+const uint8_t K_UNK = 0, K_FILL = 1, K_EMPTY = 2;
+
+// Deduce what one line forces. cells[i * stride] holds K_* values; returns
+// true if anything new was learned. F[i] bit j: the first i cells can hold
+// exactly the first j blocks. B[i] bit j: cells i.. can hold blocks j...
+bool solveLine(const uint8_t *clue, uint8_t k, uint8_t *cells, uint8_t stride) {
+  uint8_t n = N;
+  uint16_t F[MAXN + 1], B[MAXN + 1], canFill = 0, canEmpty = 0;
+  auto at = [&](uint8_t i) { return cells[i * stride]; };
+  auto fits = [&](uint8_t s, uint8_t L) {
+    if (s + L > n) return false;
+    for (uint8_t x = s; x < s + L; x++) if (at(x) == K_EMPTY) return false;
+    return s + L == n || at(s + L) != K_FILL;
+  };
+  auto after = [&](uint8_t s, uint8_t L) { return (uint8_t)min(n, s + L + 1); };
+
+  memset(F, 0, sizeof(F));
+  F[0] = 1;
+  for (uint8_t i = 0; i < n; i++)
+    for (uint8_t j = 0; j <= k; j++) {
+      if (!((F[i] >> j) & 1)) continue;
+      if (at(i) != K_FILL) F[i + 1] |= 1u << j;
+      if (j < k && fits(i, clue[j])) F[after(i, clue[j])] |= 1u << (j + 1);
+    }
+  memset(B, 0, sizeof(B));
+  B[n] = 1u << k;
+  for (int i = n - 1; i >= 0; i--)
+    for (int j = k; j >= 0; j--) {
+      if (at(i) != K_FILL && ((B[i + 1] >> j) & 1)) B[i] |= 1u << j;
+      if (j < k && fits(i, clue[j]) && ((B[after(i, clue[j])] >> (j + 1)) & 1)) B[i] |= 1u << j;
+    }
+  for (uint8_t c = 0; c < n; c++)       // empty between blocks
+    if (at(c) != K_FILL && (F[c] & B[c + 1])) canEmpty |= 1u << c;
+  for (uint8_t j = 0; j < k; j++)       // every valid placement of block j
+    for (uint8_t s = 0; s + clue[j] <= n; s++)
+      if (((F[s] >> j) & 1) && fits(s, clue[j]) && ((B[after(s, clue[j])] >> (j + 1)) & 1)) {
+        for (uint8_t x = s; x < s + clue[j]; x++) canFill |= 1u << x;
+        if (s + clue[j] < n) canEmpty |= 1u << (s + clue[j]);  // the gap after it
+      }
+  bool changed = false;
+  for (uint8_t c = 0; c < n; c++) {
+    if (at(c) != K_UNK) continue;
+    bool f = (canFill >> c) & 1, e = (canEmpty >> c) & 1;
+    if (f != e) { cells[c * stride] = f ? K_FILL : K_EMPTY; changed = true; }
+  }
+  return changed;
+}
+
+// Line-solve the current solRows into grid[][]; returns undecided cell count.
+uint8_t solveAll() {
+  memset(grid, K_UNK, sizeof(grid));
+  uint8_t clue[8], k;
+  for (bool changed = true; changed;) {
+    changed = false;
+    for (uint8_t i = 0; i < N; i++) {
+      k = lineRuns(true, i, false, clue);
+      changed |= solveLine(clue, k, &grid[i][0], 1);
+      k = lineRuns(false, i, false, clue);
+      changed |= solveLine(clue, k, &grid[0][i], MAXN);
+    }
+  }
+  uint8_t unk = 0;
+  for (uint8_t r = 0; r < N; r++)
+    for (uint8_t c = 0; c < N; c++) unk += grid[r][c] == K_UNK;
+  return unk;
+}
+
+void generateRandom() {
+  static bool seeded = false;
+  if (!seeded) { randomSeed(micros() ^ ((uint32_t)analogRead(A5) << 16)); seeded = true; }
+  for (;;) {
+    // random picture, ~60% filled, then one majority-smoothing pass for blobs
+    uint16_t raw[MAXN];
+    for (uint8_t r = 0; r < N; r++) {
+      raw[r] = 0;
+      for (uint8_t c = 0; c < N; c++) if (random(100) < 60) raw[r] |= 1u << (N - 1 - c);
+    }
+    for (uint8_t r = 0; r < N; r++) {
+      solRows[r] = 0;
+      for (uint8_t c = 0; c < N; c++) {
+        uint8_t s = 0;
+        for (int8_t dr = -1; dr <= 1; dr++)
+          for (int8_t dc = -1; dc <= 1; dc++) {
+            int8_t rr = r + dr, cc = c + dc;
+            if (rr >= 0 && rr < N && cc >= 0 && cc < N) s += (raw[rr] >> (N - 1 - cc)) & 1;
+          }
+        bool on = s == 5 ? (raw[r] >> (N - 1 - c)) & 1 : s > 5;
+        if (on) solRows[r] |= 1u << (N - 1 - c);
+      }
+    }
+    // repair until uniquely line-solvable; give up and restart after 60 flips
+    for (uint8_t fixes = 0; fixes < 60; fixes++) {
+      uint8_t unk = solveAll();
+      if (unk == 0) return;
+      uint8_t pick = random(unk);
+      for (uint8_t r = 0; r < N; r++)
+        for (uint8_t c = 0; c < N; c++)
+          if (grid[r][c] == K_UNK && pick-- == 0) solRows[r] ^= 1u << (N - 1 - c);
+    }
+  }
+}
+
+void startRandom() {
+  cur = RANDOM_PUZZLE;
+  setSize(15);
+  tft.fillRect(RND_X, RND_Y, RND_W, RND_H, C_BG);
+  tft.setTextColor(C_FILL);
+  tft.setTextSize(2);
+  tft.setCursor(RND_X + (RND_W - 13 * 12) / 2, RND_Y + 17);
+  tft.print(F("Generating..."));
+  unsigned long t0 = millis();
+  generateRandom();
+  Serial.print(F("RANDOM ")); Serial.print(millis() - t0); Serial.print(F("ms"));
+  for (uint8_t r = 0; r < N; r++) { Serial.print(' '); Serial.print(solRows[r], HEX); }
+  Serial.println();
+  beginPlay();
 }
 
 // Drag state: the first touched cell decides the action, which is then applied
@@ -351,7 +489,8 @@ void handlePlayTouch(int x, int y, bool down) {
 
 void handleMenuTouch(int x, int y) {
   const int T = 52, G = 6, X0 = (W - 4 * T - 3 * G) / 2, Y0 = 50;
-  for (uint8_t i = 0; i < NUM_PUZZLES && i < 16; i++) {
+  if (inRect(x, y, RND_X, RND_Y, RND_W, RND_H)) { startRandom(); return; }
+  for (uint8_t i = 0; i < NUM_PUZZLES && i < MAX_TILES; i++) {
     int tx = X0 + (i % 4) * (T + G), ty = Y0 + (i / 4) * (T + G);
     if (inRect(x, y, tx, ty, T, T)) { startPuzzle(i); return; }
   }

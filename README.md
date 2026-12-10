@@ -42,6 +42,11 @@ board reconnects, so the script uses whichever one is present.
 - Drag along a row or column to paint several cells at once.
 - A clue turns grey when its line matches.
 - Solved puzzles show as thumbnails in the menu. They are saved in EEPROM.
+- **RANDOM 15x15** generates a new puzzle on the board in under a second. The
+  generator makes a random blobby picture, then runs a line solver over it.
+  Wherever the solver gets stuck, it flips an undecided cell and tries again,
+  so every random puzzle has exactly one solution that needs no guessing.
+  Random puzzles aren't saved. The 15x15 cells are 11 px, so a stylus helps.
 
 ## Adding puzzles
 
@@ -85,36 +90,53 @@ If `ok=0`, detection failed. Check that the shield is seated properly.
 
 ### 2. Measure the raw range
 
-With `diag` still running, press firmly into each corner of the screen:
-top-left, top-right, bottom-right, bottom-left. The top is the edge with the
-red, green and blue bars. Each press prints a line:
+With `diag` running, the screen shows five cyan **+** targets at known pixel
+positions. Their coordinates are also printed on serial as `TARGET n x y`. Use a
+stylus, or anything firm and blunt, and tap the centre of each target in
+order: 1 top-left, 2 top-right, 3 bottom-right, 4 bottom-left, 5 centre. Each
+press prints one or more lines:
 
 ```
 T <rawX> <rawY> <pressure>
 ```
 
-Take the **smallest** and **largest** raw X, and the smallest and largest raw
-Y. The panel's active area ends a little before the glass edge, so extend each
-value outward by about 15 px worth, roughly 40 raw units. Put the results in
-`picross/picross.ino`:
+Average the raw values for each target. Raw values are linear in pixels, so
+extend the line through the targets out to the screen edges:
 
-```cpp
-const int TS_LEFT = 168, TS_RT = 842, TS_TOP = 104, TS_BOT = 866;
+```
+slopeX  = (rawX@220 - rawX@20) / 200          # raw units per pixel
+TS_LEFT = rawX@20  - 20  * slopeX
+TS_RT   = rawX@220 + 20  * slopeX             # px 240
+slopeY  = (rawY@300 - rawY@60) / 240
+TS_TOP  = rawY@60  - 60  * slopeY
+TS_BOT  = rawY@300 + 20  * slopeY             # px 320
 ```
 
-Values measured on this board, 2026-12-10:
+Use target 5 as a check: its raw values should map to about (120, 180). Put
+the results in `picross/picross.ino`:
 
-| Corner | raw X | raw Y |
-|---|---|---|
-| top-left | ~213 | ~124 |
-| top-right | ~810 | ~170 |
-| bottom-left | ~210 | ~855 |
-| bottom-right | ~780 | ~790 |
+```cpp
+const int TS_LEFT = 98, TS_RT = 911, TS_TOP = 68, TS_BOT = 910;
+```
+
+Stylus readings from this board, 2026-12-10:
+
+| Target | px | raw X | raw Y |
+|---|---|---|---|
+| 1 | 20, 60 | 166 | 224 |
+| 2 | 220, 60 | 842 | 229 |
+| 3 | 220, 300 | 845 | 858 |
+| 4 | 20, 300 | 168 | 853 |
+| 5 | 120, 180 | 511 | 534 (fit predicts 504, 541) |
+
+Don't calibrate by tapping the glass corners with a finger. The first
+calibration was done that way and came out about 20 px narrow on each side,
+which made the edge columns of a 15x15 grid miss.
 
 Raw X increases left to right and raw Y increases top to bottom. If your panel
-is mirrored, swap the pair: for example, put the larger raw X in `TS_LEFT`.
-If X and Y are swapped (raw X changes when you move up and down), swap
-`p.x` and `p.y` in `readTouch()`.
+is mirrored, the slope comes out negative; the formulas still work. If X and
+Y are swapped (raw X changes when you move up and down), swap `p.x` and `p.y`
+in `readTouch()`.
 
 ### 3. Pressure threshold
 
