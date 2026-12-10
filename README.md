@@ -36,13 +36,15 @@ board reconnects, so the script uses whichever one is present.
 
 ## Playing
 
-- Tap a tile in the menu to open a puzzle.
+- The menu has four fixed puzzles (from `tools/puzzles.txt`) and three random
+  sizes. Only the first four puzzles in the file are shown.
+- Tap a tile or button to start.
 - **FILL / MARK** (bottom left) switches between filling cells and marking
   them with an X.
 - Drag along a row or column to paint several cells at once.
 - A clue turns grey when its line matches.
 - Solved puzzles show as thumbnails in the menu. They are saved in EEPROM.
-- **RANDOM 15x15** generates a new puzzle on the board in under a second. The
+- **RANDOM 15x15 / 10x10 / 5x5** generates a new puzzle on the board in under a second. The
   generator makes a random blobby picture, then runs a line solver over it.
   Wherever the solver gets stuck, it flips an undecided cell and tries again,
   so every random puzzle has exactly one solution that needs no guessing.

@@ -33,8 +33,9 @@ uint8_t GX, GY;                   // grid origin; clues live left/above (per siz
 const int BTN_Y = 250, BTN_H = 56;
 const int MODE_X = 8, MODE_W = 140;
 const int MENU_X = 156, MENU_W = 76;
-const uint8_t MAX_TILES = 12;    // 3 rows of 4 on the menu
-const int RND_X = 7, RND_Y = 230, RND_W = 226, RND_H = 50;
+const uint8_t MAX_TILES = 4;     // one row of 4 fixed puzzles on the menu
+const int RND_X = 7, RND_Y0 = 125, RND_W = 226, RND_H = 48, RND_STEP = 56;
+const uint8_t RND_SIZES[3] = {15, 10, 5};  // random buttons, top to bottom
 
 enum Cell : uint8_t { EMPTY, FILLED, MARKED };
 enum Screen : uint8_t { MENU, PLAY, WON };
@@ -259,7 +260,9 @@ void drawMenu() {
       tft.print(sz);
     }
   }
-  button(RND_X, RND_Y, RND_W, RND_H, F("RANDOM 15x15"), C_FILL);
+  button(RND_X, RND_Y0, RND_W, RND_H, F("RANDOM 15x15"), C_FILL);
+  button(RND_X, RND_Y0 + RND_STEP, RND_W, RND_H, F("RANDOM 10x10"), C_FILL);
+  button(RND_X, RND_Y0 + 2 * RND_STEP, RND_W, RND_H, F("RANDOM 5x5"), C_FILL);
   tft.setTextColor(C_DONE);
   tft.setTextSize(1);
   tft.setCursor(66, 300);
@@ -437,13 +440,15 @@ void generateRandom() {
   }
 }
 
-void startRandom() {
+// b: index of the pressed random button (0 = 15x15, 1 = 10x10, 2 = 5x5)
+void startRandom(uint8_t b) {
   cur = RANDOM_PUZZLE;
-  setSize(15);
-  tft.fillRect(RND_X, RND_Y, RND_W, RND_H, C_BG);
+  setSize(RND_SIZES[b]);
+  int by = RND_Y0 + b * RND_STEP;
+  tft.fillRect(RND_X, by, RND_W, RND_H, C_BG);
   tft.setTextColor(C_FILL);
   tft.setTextSize(2);
-  tft.setCursor(RND_X + (RND_W - 13 * 12) / 2, RND_Y + 17);
+  tft.setCursor(RND_X + (RND_W - 13 * 12) / 2, by + 17);
   tft.print(F("Generating..."));
   unsigned long t0 = millis();
   generateRandom();
@@ -489,7 +494,8 @@ void handlePlayTouch(int x, int y, bool down) {
 
 void handleMenuTouch(int x, int y) {
   const int T = 52, G = 6, X0 = (W - 4 * T - 3 * G) / 2, Y0 = 50;
-  if (inRect(x, y, RND_X, RND_Y, RND_W, RND_H)) { startRandom(); return; }
+  for (uint8_t b = 0; b < 3; b++)
+    if (inRect(x, y, RND_X, RND_Y0 + b * RND_STEP, RND_W, RND_H)) { startRandom(b); return; }
   for (uint8_t i = 0; i < NUM_PUZZLES && i < MAX_TILES; i++) {
     int tx = X0 + (i % 4) * (T + G), ty = Y0 + (i / 4) * (T + G);
     if (inRect(x, y, tx, ty, T, T)) { startPuzzle(i); return; }
