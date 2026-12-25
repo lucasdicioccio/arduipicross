@@ -1,3 +1,5 @@
+> **Archived.** This game now lives in [arduigames](https://github.com/lucasdicioccio/arduigames) as `games/picross`, built with `./ardui flash picross`. This repository is read-only.
+
 # arduipicross
 
 Picross (nonogram) for an Arduino Uno clone with a 2.4" MCUFRIEND ILI9341
